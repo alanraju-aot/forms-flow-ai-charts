@@ -38,13 +38,13 @@ resources:
 
 ### Change Forms-flow-ai-assistant version
 
-To modify the Forms-flow-ai-assistant version used in this chart, specify a valid image tag using the `image.tag` parameter. For example, `image.tag=v8.4.0-alpha`.
+To modify the Forms-flow-ai-assistant version used in this chart, specify a valid image tag using the `image.tag` parameter. For example, `image.tag=v8.4.0-rc`.
 
 ```yaml
 image:
   registry: docker.io
   repository: formsflow/forms-flow-ai-assistant-ee
-  tag: v8.4.0-alpha
+  tag: v8.4.0-rc
 ```
 
 ## Sidecar Configuration
@@ -68,7 +68,7 @@ https://<HOSTNAME>/assistant/
 | `replicaCount`                                       | Number of replicas for the deployment                                | `1`                                          |
 | `image.registry`                                     | Docker registry for the image                                        | `docker.io`                                  |
 | `image.repository`                                   | Repository for the image                                             | `formsflow/forms-flow-ai-assistant-ee`       |
-| `image.tag`                                          | Image tag                                                            | `v8.4.0-alpha`                               |
+| `image.tag`                                          | Image tag                                                            | `v8.4.0-rc`                                  |
 | `image.pullSecrets`                                  | Secrets for pulling images from private registries                   | `[forms-flow-ai-auth]`                       |
 | `nameOverride`                                       | Override name for the deployment                                     | `""`                                         |
 | `fullnameOverride`                                   | Override full name for the deployment                                | `""`                                         |
@@ -80,8 +80,14 @@ https://<HOSTNAME>/assistant/
 | `ingress.servicePort`                                | Ingress backend service port                                         | `8080`                                       |
 | `containerPorts.http`                                | Port for the AI Assistant application                                | `5007`                                       |
 | `service.ports`                                      | Service ports exposing nginx sidecar                                 | `[ { name: http, port: 8080, ... } ]`        |
-| `database.url`                                       | PostgreSQL connection string with pgvector support                   | `"postgresql://..."`                         |
-| `s3.bucket`                                          | AWS S3 bucket for document assets                                    | `"formsflow-multitenant-assets-dev"`         |
+| `database.host`                                      | PostgreSQL host                                                      | `""`                                         |
+| `database.port`                                      | PostgreSQL port                                                      | `5432`                                       |
+| `database.dbName`                                    | PostgreSQL database name                                             | `""`                                         |
+| `database.username`                                  | PostgreSQL username                                                  | `""`                                         |
+| `database.password`                                  | PostgreSQL password                                                  | `""`                                         |
+| `database.sslmode`                                   | PostgreSQL SSL mode                                                  | `"prefer"`                                   |
+| `database.url`                                       | PostgreSQL connection string (optional)                             | `""`                                         |
+| `s3.bucket`                                          | AWS S3 bucket for document assets                                    | `""`                                         |
 | `s3.region`                                          | AWS S3 region                                                        | `"ca-central-1"`                             |
 | `backend.retrievalProfile`                           | Retrieval profile backend                                            | `"vector"`                                   |
 | `backend.vectorStoreBackend`                         | Vector store backend                                                 | `"pgvector"`                                 |

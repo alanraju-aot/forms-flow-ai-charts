@@ -4,6 +4,7 @@ metadata:
   name: {{ include "common.names.fullname" . }}
   namespace: {{ include "common.names.namespace" . | quote }}
   labels: {{- include "common.labels.standard" ( dict "customLabels" .Values.commonLabels "context" $ ) | nindent 4 }}
+    app.kubernetes.io/component: forms-flow-process-gateway
   {{- if .Values.commonAnnotations }}
   annotations: {{- include "common.tplvalues.render" ( dict "value" .Values.commonAnnotations "context" $ ) | nindent 4 }}
   {{- end }}
@@ -11,17 +12,17 @@ spec:
   {{- $podLabels := include "common.tplvalues.merge" ( dict "values" ( list .Values.podLabels .Values.commonLabels ) "context" . ) }}
   selector:
     matchLabels: {{- include "common.labels.matchLabels" ( dict "customLabels" $podLabels "context" $ ) | nindent 6 }}
+  {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
+  {{- end }}
   strategy: {{- include "common.tplvalues.render" (dict "value" .Values.updateStrategy "context" $ ) | nindent 4 }}
   template:
     metadata:
       labels: {{- include "common.labels.standard" ( dict "customLabels" $podLabels "context" $ ) | nindent 8 }}
         app.kubernetes.io/component: forms-flow-process-gateway
       annotations:
-        {{- if (include "forms-flow-process-gateway.createConfigmap" .) }}
         checksum/configuration: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
-        {{- end }}
-        checksum/proxy-configuration: {{ include (print $.Template.BasePath "/proxy-config.yaml") . | sha256sum }}
+        checksum/nginx-config: {{ include (print $.Template.BasePath "/proxy-config.yaml") . | sha256sum }}
         {{- if .Values.podAnnotations }}
         {{- include "common.tplvalues.render" (dict "value" .Values.podAnnotations "context" $) | nindent 8 }}
         {{- end }}
@@ -38,7 +39,7 @@ spec:
       affinity:
         podAffinity: {{- include "common.affinities.pods" (dict "type" .Values.podAffinityPreset "component" "forms-flow-process-gateway" "customLabels" $podLabels "context" $) | nindent 10 }}
         podAntiAffinity: {{- include "common.affinities.pods" (dict "type" .Values.podAntiAffinityPreset "component" "forms-flow-process-gateway" "customLabels" $podLabels "context" $) | nindent 10 }}
-        nodeAffinity: {{- include "common.affinities.nodes" (dict "type" .Values.nodeAffinityPreset.type "key" .Values.nodeAffinityPreset.key "values" .Values.nodeAffinityPreset) | nindent 10 }}
+        nodeAffinity: {{- include "common.affinities.nodes" (dict "type" .Values.nodeAffinityPreset.type "key" .Values.nodeAffinityPreset.key "values" .Values.nodeAffinityPreset.values) | nindent 10 }}
       {{- end }}
       {{- if .Values.nodeSelector }}
       nodeSelector: {{- include "common.tplvalues.render" (dict "value" .Values.nodeSelector "context" $) | nindent 8 }}
@@ -55,10 +56,16 @@ spec:
       {{- if .Values.priorityClassName }}
       priorityClassName: {{ .Values.priorityClassName | quote }}
       {{- end }}
+      {{- if .Values.terminationGracePeriodSeconds }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- end }}
       {{- if .Values.podSecurityContext.enabled }}
       securityContext: {{- include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.podSecurityContext "context" $) | nindent 8 }}
       {{- end }}
-      containers:       
+      {{- if .Values.initContainers }}
+      initContainers: {{- include "common.tplvalues.render" (dict "value" .Values.initContainers "context" $) | nindent 8 }}
+      {{- end }}
+      containers:
         - name: forms-flow-process-gateway
           image: {{ include "forms-flow-process-gateway.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
@@ -78,48 +85,8 @@ spec:
           {{- if .Values.lifecycleHooks }}
           lifecycle: {{- include "common.tplvalues.render" (dict "value" .Values.lifecycleHooks "context" $) | nindent 12 }}
           {{- end }}
-          {{- if or .Values.extraEnvVarsCM .Values.extraEnvVarsSecret }}
-          envFrom:
-            {{- if .Values.extraEnvVarsCM }}
-            - configMapRef:
-                name: {{ include "common.tplvalues.render" (dict "value" .Values.extraEnvVarsCM "context" $) }}
-            {{- end }}
-            {{- if .Values.extraEnvVarsSecret }}
-            - secretRef:
-                name: {{ include "common.tplvalues.render" (dict "value" .Values.extraEnvVarsSecret "context" $) }}
-            {{- end }}
-          {{- end }}
           env:
-          - name: PYTHONUNBUFFERED
-            valueFrom:
-              configMapKeyRef:
-                key: PYTHONUNBUFFERED
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: FASTAPI_ENV
-            valueFrom:
-              configMapKeyRef:
-                key: FASTAPI_ENV
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: FORMSFLOW_PROCESS_GATEWAY_WORKERS
-            valueFrom:
-              configMapKeyRef:
-                key: FORMSFLOW_PROCESS_GATEWAY_WORKERS
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: FORWARDED_ALLOW_IPS
-            valueFrom:
-              configMapKeyRef:
-                key: FORWARDED_ALLOW_IPS
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: LOG_LEVEL
-            valueFrom:
-              configMapKeyRef:
-                key: LOG_LEVEL
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: ENGINE_CONFIG_FILE
-            valueFrom:
-              configMapKeyRef:
-                key: ENGINE_CONFIG_FILE
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+          # Keycloak / token checks
           - name: KEYCLOAK_URL
             valueFrom:
               configMapKeyRef:
@@ -170,6 +137,7 @@ spec:
               configMapKeyRef:
                 key: MULTI_TENANCY_ENABLED
                 name: "{{ .Values.formsflow.configmap }}"
+          # Allowed origins (CORS)
           - name: FORMS_FLOW_WEB_URL
             valueFrom:
               configMapKeyRef:
@@ -178,33 +146,29 @@ spec:
           - name: FORMS_FLOW_API_URL
             valueFrom:
               configMapKeyRef:
-                key: WEB_API_SERVICE_URL
+                key: WEB_API_URL
                 name: "{{ .Values.formsflow.configmap }}"
           - name: FORMS_FLOW_ADMIN_URL
             valueFrom:
               configMapKeyRef:
-                key: FORMSFLOW_ADMIN_SERVICE_URL
+                key: FORMSFLOW_ADMIN_URL
                 name: "{{ .Values.formsflow.configmap }}"
+          # The Camunda engine (adapter "camunda")
           - name: CAMUNDA_BASE_URL
             valueFrom:
               configMapKeyRef:
-                key: BPM_API_URL
+                key: {{ .Values.camundaBaseUrlKey }}
                 name: "{{ .Values.formsflow.configmap }}"
-          - name: CAMUNDA_URL_PREFIX
-            valueFrom:
-              configMapKeyRef:
-                key: CAMUNDA_URL_PREFIX
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
           - name: BPM_CLIENT_ID
             valueFrom:
-              configMapKeyRef:
-                key: BPM_CLIENT_ID
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+              secretKeyRef:
+                key: KEYCLOAK_CLIENTID
+                name: "{{ .Values.formsflow.secret }}"
           - name: KEYCLOAK_BPM_CLIENT_ID
             valueFrom:
-              configMapKeyRef:
-                key: KEYCLOAK_BPM_CLIENT_ID
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+              secretKeyRef:
+                key: KEYCLOAK_CLIENTID
+                name: "{{ .Values.formsflow.secret }}"
           - name: BPM_CLIENT_SECRET
             valueFrom:
               secretKeyRef:
@@ -215,66 +179,71 @@ spec:
               secretKeyRef:
                 key: WEBSOCKET_ENCRYPT_KEY
                 name: "{{ .Values.formsflow.secret }}"
-          - name: GATEWAY_ADAPTERS
-            valueFrom:
-              configMapKeyRef:
-                key: GATEWAY_ADAPTERS
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
-          - name: OFFLINE_ON_BEHALF_LEEWAY_S
-            valueFrom:
-              configMapKeyRef:
-                key: OFFLINE_ON_BEHALF_LEEWAY_S
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+          # Offline forms (chart forms-flow-ai): checks the offline worker's
+          # "on behalf of" tokens.
           - name: OFFLINE_WORKER_CLIENT_ID
             valueFrom:
               configMapKeyRef:
                 key: OFFLINE_WORKER_CLIENT_ID
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+                name: "{{ .Values.formsflow.configmap }}"
           - name: OFFLINE_WORKER_PUBLIC_KEY
             valueFrom:
               configMapKeyRef:
                 key: OFFLINE_WORKER_PUBLIC_KEY
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+                name: "{{ .Values.formsflow.configmap }}"
+          - name: OFFLINE_ON_BEHALF_LEEWAY_S
+            valueFrom:
+              configMapKeyRef:
+                key: OFFLINE_ON_BEHALF_LEEWAY_S
+                name: "{{ .Values.formsflow.configmap }}"
           - name: OFFLINE_REPLAY_REDIS_URL
             valueFrom:
               configMapKeyRef:
                 key: OFFLINE_REPLAY_REDIS_URL
-                name: {{ .Values.existingConfigmap | default (include "common.names.fullname" .) }}
+                name: "{{ .Values.formsflow.configmap }}"
           {{- if .Values.extraEnvVars }}
           {{- include "common.tplvalues.render" (dict "value" .Values.extraEnvVars "context" $) | nindent 10 }}
           {{- end }}
+          envFrom:
+            # Service, logging and engine settings (configmap.yaml)
+            - configMapRef:
+                name: {{ include "common.names.fullname" . }}
+            {{- if .Values.extraEnvVarsCM }}
+            - configMapRef:
+                name: {{ include "common.tplvalues.render" (dict "value" .Values.extraEnvVarsCM "context" $) }}
+            {{- end }}
+            {{- if .Values.extraEnvVarsSecret }}
+            - secretRef:
+                name: {{ include "common.tplvalues.render" (dict "value" .Values.extraEnvVarsSecret "context" $) }}
+            {{- end }}
           ports:
           - name: http
             containerPort: {{ .Values.containerPorts.http }}
             protocol: TCP
           {{- if not .Values.diagnosticMode.enabled }}
-          {{- if .Values.customReadinessProbe }}
-          readinessProbe: {{- include "common.tplvalues.render" (dict "value" .Values.customReadinessProbe "context" $) | nindent 12 }}
-          {{- else if .Values.readinessProbe.enabled }}
-          readinessProbe:
+          {{- if .Values.customStartupProbe }}
+          startupProbe: {{- include "common.tplvalues.render" (dict "value" .Values.customStartupProbe "context" $) | nindent 12 }}
+          {{- else if .Values.startupProbe.enabled }}
+          startupProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.startupProbe "enabled") "context" $) | nindent 12 }}
             httpGet:
-              path: {{ .Values.readinessProbe.path }}
-              port: {{ .Values.readinessProbe.port | default .Values.containerPorts.http }}
-              scheme: {{ .Values.readinessProbe.scheme | default "HTTP" }}
-            initialDelaySeconds: {{ .Values.readinessProbe.initialDelaySeconds }}
-            periodSeconds: {{ .Values.readinessProbe.periodSeconds }}
-            timeoutSeconds: {{ .Values.readinessProbe.timeoutSeconds }}
-            failureThreshold: {{ .Values.readinessProbe.failureThreshold }}
-            successThreshold: {{ .Values.readinessProbe.successThreshold | default 1 }}
+              path: /health
+              port: http
           {{- end }}
           {{- if .Values.customLivenessProbe }}
           livenessProbe: {{- include "common.tplvalues.render" (dict "value" .Values.customLivenessProbe "context" $) | nindent 12 }}
           {{- else if .Values.livenessProbe.enabled }}
-          livenessProbe:
+          livenessProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.livenessProbe "enabled") "context" $) | nindent 12 }}
             httpGet:
-              path: {{ .Values.livenessProbe.path }}
-              port: {{ .Values.livenessProbe.port | default .Values.containerPorts.http }}
-              scheme: {{ .Values.livenessProbe.scheme | default "HTTP" }}
-            initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds }}
-            periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
-            timeoutSeconds: {{ .Values.livenessProbe.timeoutSeconds }}
-            failureThreshold: {{ .Values.livenessProbe.failureThreshold }}
-            successThreshold: {{ .Values.livenessProbe.successThreshold | default 1 }}
+              path: /health
+              port: http
+          {{- end }}
+          {{- if .Values.customReadinessProbe }}
+          readinessProbe: {{- include "common.tplvalues.render" (dict "value" .Values.customReadinessProbe "context" $) | nindent 12 }}
+          {{- else if .Values.readinessProbe.enabled }}
+          readinessProbe: {{- include "common.tplvalues.render" (dict "value" (omit .Values.readinessProbe "enabled") "context" $) | nindent 12 }}
+            httpGet:
+              path: /health
+              port: http
           {{- end }}
           {{- end }}
           {{- if .Values.resources }}
@@ -282,43 +251,38 @@ spec:
           {{- else if ne .Values.resourcesPreset "none" }}
           resources: {{- include "common.resources.preset" (dict "type" .Values.resourcesPreset) | nindent 12 }}
           {{- end }}
-          {{- if or .Values.extraVolumeMounts .Values.sidecars }}
-          volumeMounts:
-            {{- if .Values.extraVolumeMounts }}
-            {{- include "common.tplvalues.render" (dict "value" .Values.extraVolumeMounts "context" $) | nindent 12 }}
-            {{- end }}
-            {{- if .Values.sidecars }}
-            {{- include "common.tplvalues.render" ( dict "value" .Values.sidecars "context" $) | nindent 8 }}
-            {{- end }}
+          {{- if .Values.extraVolumeMounts }}
+          volumeMounts: {{- include "common.tplvalues.render" (dict "value" .Values.extraVolumeMounts "context" $) | nindent 12 }}
           {{- end }}
         - name: nginx
+          image: {{ include "forms-flow-process-gateway.nginx.image" . }}
+          imagePullPolicy: {{ .Values.ExtraContainer.image.pullPolicy | quote }}
           {{- if .Values.containerSecurityContext.enabled }}
           securityContext: {{- include "common.compatibility.renderSecurityContext" (dict "secContext" .Values.containerSecurityContext "context" $) | nindent 12 }}
           {{- end }}
-          image: {{ include "forms-flow-process-gateway.nginx.image" . }}
-          imagePullPolicy: {{ .Values.ExtraContainer.image.pullPolicy | quote }}
           ports:
-            - name: http
+            - name: nginx
               containerPort: {{ .Values.ingress.servicePort }}
               protocol: TCP
+          {{- if .Values.ExtraContainer.resources }}
+          resources: {{- toYaml .Values.ExtraContainer.resources | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - name: nginx-config-volume
               mountPath: /etc/nginx/nginx.conf
               subPath: nginx.conf
-              readOnly: true
             - name: nginx-cache
               mountPath: /var/cache/nginx
-            - name: nginx-tmp
-              mountPath: /tmp
+        {{- if .Values.sidecars }}
+        {{- include "common.tplvalues.render" ( dict "value" .Values.sidecars "context" $) | nindent 8 }}
+        {{- end }}
       volumes:
-      - name: nginx-cache
-        emptyDir: {}
-      - name: nginx-tmp
-        emptyDir: {}
-      - name: nginx-config-volume
-        configMap:
-          name: {{ include "common.names.fullname" . }}-nginx-config      
-      {{- if .Values.extraVolumes }}
-      {{- include "common.tplvalues.render" (dict "value" .Values.extraVolumes "context" $) | nindent 6 }}
-      {{- end }}
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-config-volume
+          configMap:
+            name: {{ include "common.names.fullname" . }}-nginx-config
+        {{- if .Values.extraVolumes }}
+        {{- include "common.tplvalues.render" (dict "value" .Values.extraVolumes "context" $) | nindent 8 }}
+        {{- end }}
       restartPolicy: Always

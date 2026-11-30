@@ -19,17 +19,17 @@ data:
         client_max_body_size {{ .Values.maxSizePayload }};
         listen {{ .Values.ingress.servicePort }};
 
-        location = /assistant {
-          return 301 /assistant/;
+        location = {{ .Values.proxyPath }} {
+          return 301 {{ .Values.proxyPath }}/;
         }
 
-        location /assistant/ {
+        location {{ .Values.proxyPath }}/ {
           proxy_set_header Host $http_host;
           proxy_set_header X-Real-IP $remote_addr;
           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
           proxy_set_header X-Forwarded-Proto $scheme;
-          proxy_set_header X-Forwarded-Prefix /assistant;
-          proxy_set_header SCRIPT_NAME /assistant;
+          proxy_set_header X-Forwarded-Prefix {{ .Values.proxyPath }};
+          proxy_set_header SCRIPT_NAME {{ .Values.proxyPath }};
 
           proxy_connect_timeout 60s;
           proxy_send_timeout 120s;

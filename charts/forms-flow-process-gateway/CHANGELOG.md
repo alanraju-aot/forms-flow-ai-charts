@@ -1,7 +1,12 @@
 # Changelog
-## 8.4.2 (2026-11-23)
-
+## 8.5.0
 ### Added
-- Initial release of forms-flow-process-gateway chart for formsflow.ai
-- Integrated nginx sidecar proxy for /gatewayapi/ endpoint
-- Integrated offline worker and Camunda process engine adapter configurations
+  New chart, laid out like forms-flow-api: the gateway, an nginx sidecar
+  serving it under /gatewayapi/, Service, Ingress, ServiceAccount, PDB and HPA.
+
+  Offline forms env variables, read from the forms-flow-ai ConfigMap
+
+    OFFLINE_WORKER_CLIENT_ID
+    OFFLINE_WORKER_PUBLIC_KEY
+    OFFLINE_ON_BEHALF_LEEWAY_S
+    OFFLINE_REPLAY_REDIS_URL

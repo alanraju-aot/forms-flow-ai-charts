@@ -1,79 +1,86 @@
 # Formsflow.ai Process Gateway
 
-formsflow.ai Process Gateway provides integration, adapter routing, and offline process support for formsflow.ai.
+forms-flow-process-gateway sits between formsflow.ai and the process engines
+(Camunda by default, `configuration.adapters`). It checks the user's Keycloak
+token and passes process requests on to the engine. It also accepts the
+offline worker's "on behalf of" tokens, so forms filled in offline can start
+processes when they are synced.
 
 ## Introduction
 
-This chart bootstraps a forms-flow-process-gateway deployment on a [Kubernetes](https://kubernetes.io) cluster using the [Helm](https://helm.sh) package manager.
+This chart bootstraps a forms-flow-process-gateway deployment on a
+[Kubernetes](https://kubernetes.io) cluster using the [Helm](https://helm.sh)
+package manager. It is laid out like chart forms-flow-api: the gateway
+container plus an nginx sidecar that serves it under `/gatewayapi/` on port
+8080, which the Ingress points to.
+
+Most settings come from chart **forms-flow-ai**'s ConfigMap and Secret
+(`formsflow.configmap`, `formsflow.secret`): Keycloak and token checks, the
+web/API/admin URLs (allowed origins), the Camunda URL, the BPM client and the
+WebSocket key. Install or upgrade forms-flow-ai first.
+
+The API, admin, web app and offline worker call the process engine through
+this gateway, using forms-flow-ai's `PROCESS_GATEWAY_SERVICE_URL` (in the
+cluster), `PROCESS_GATEWAY_URL` (the web app, `https://<web host>/gatewayapi`)
+and `BPM_API_URL_PREFIX` (`/api/v1`), set in its values section
+`forms-flow-process-gateway`. Its `service.name` and `path` must match this
+chart's name and `proxyPath`.
 
 ## Installing the Chart
 
-To install the chart with the release name `forms-flow-process-gateway`:
-
 ```console
-helm install forms-flow-process-gateway forms-flow-process-gateway
+helm upgrade --install forms-flow-process-gateway forms-flow-process-gateway -n NAMESPACE \
+  --set ingress.ingressClassName=INGRESS_CLASS --set ingress.hostname=HOSTNAME
 ```
 
-Specify each parameter using the `--set key=value[,key=value]` argument to `helm install`. For example:
+`HOSTNAME` is the web app's host: the web app calls the gateway at
+`https://HOSTNAME/gatewayapi/`. With the AWS ALB controller set
+`ingress.path="/gatewayapi/*"`.
 
-```console
-helm install forms-flow-process-gateway forms-flow-process-gateway --set ingress.ingressClassName=INGRESS_CLASS --set ingress.hostname=HOSTNAME
-```
+## Offline forms
 
-> **Tip**: List all releases using `helm list`
+The gateway checks the offline worker's "on behalf of" tokens with these
+forms-flow-ai ConfigMap keys (values section `forms-flow-offline-worker`):
 
-### Resource requests and limits
+| Env variable                 | forms-flow-ai value                           |
+|------------------------------|-----------------------------------------------|
+| `OFFLINE_WORKER_CLIENT_ID`   | `forms-flow-offline-worker.clientid`          |
+| `OFFLINE_WORKER_PUBLIC_KEY`  | `forms-flow-offline-worker.publicKey`         |
+| `OFFLINE_ON_BEHALF_LEEWAY_S` | `forms-flow-offline-worker.onBehalfLeewayS`   |
+| `OFFLINE_REPLAY_REDIS_URL`   | `forms-flow-offline-worker.replayRedisUrl`    |
 
-Forms-flow-process-gateway charts allow setting resource requests and limits for all containers inside the chart deployment. These are inside the `resources` value (check parameter table).
-
-```yaml
-resources:
-  limits:
-    cpu: 500m
-    memory: 512Mi
-  requests:
-    cpu: 100m
-    memory: 256Mi
-```
-
-### Change Forms-flow-process-gateway version
-
-To modify the Forms-flow-process-gateway version used in this chart, specify a valid image tag using the `image.tag` parameter. For example, `image.tag=v8.4.2`.
-
-```yaml
-image:
-  registry: docker.io
-  repository: formsflow/forms-flow-process-gateway-ee
-  tag: v8.4.2
-```
-
-## Sidecar Configuration
-
-The chart includes an unprivileged Nginx sidecar container to route and proxy requests to the Process Gateway service.
-
-## API Path
-
-The `forms-flow-process-gateway` is accessible at the `/gatewayapi/*` route.
+With an empty `publicKey` no "on behalf of" token is accepted. Running more
+than one copy (`replicaCount`, `autoscaling`) needs `replayRedisUrl`, so the
+copies share the check that each token is used only once.
 
 ## Parameters
 
-| Parameter                                             | Description                                                          | Default Value                                |
-|-------------------------------------------------------|----------------------------------------------------------------------|----------------------------------------------|
-| `replicaCount`                                       | Number of replicas for the deployment                                | `1`                                          |
-| `image.registry`                                     | Docker registry for the image                                        | `docker.io`                                  |
-| `image.repository`                                   | Repository for the image                                             | `formsflow/forms-flow-process-gateway-ee`    |
-| `image.tag`                                          | Image tag                                                            | `v8.4.2`                                     |
-| `image.pullSecrets`                                  | Secrets for pulling images from private registries                   | `[forms-flow-ai-auth]`                       |
-| `nameOverride`                                       | Override name for the deployment                                     | `""`                                         |
-| `fullnameOverride`                                   | Override full name for the deployment                                | `""`                                         |
-| `serviceAccount.create`                              | Create a service account                                             | `true`                                       |
-| `ingress.enabled`                                    | Enable ingress for the service                                       | `true`                                       |
-| `ingress.ingressClassName`                           | Ingress class (e.g. alb)                                             | `"alb"`                                      |
-| `ingress.path`                                       | Path for ingress routing                                             | `"/gatewayapi/*"`                            |
-| `ingress.servicePort`                                | Ingress backend service port                                         | `8080`                                       |
-| `containerPorts.http`                                | Port for the Process Gateway application                             | `8000`                                       |
-| `service.ports`                                      | Service ports exposing app and nginx sidecar                         | `8000 (http), 8080 (nginx)`                  |
-| `gateway.workers`                                    | Process gateway workers                                              | `"1"`                                        |
-| `gateway.gatewayAdapters`                            | Gateway adapters                                                     | `"camunda"`                                  |
-| `formsflow.configmap`                                | Name of shared formsflow.ai configmap                                | `forms-flow-ai`                              |
-| `formsflow.secret`                                   | Name of shared formsflow.ai secret                                   | `forms-flow-ai`                              |
+| Name                          | Description                                                                 | Value                                      |
+|-------------------------------|-----------------------------------------------------------------------------|--------------------------------------------|
+| `image.repository`            | Gateway image                                                               | `formsflow/forms-flow-process-gateway-ee`  |
+| `image.tag`                   | Image tag                                                                   | `v7.3.1`                                   |
+| `image.pullSecrets`           | Pull secrets (the -ee image is private)                                     | `[forms-flow-ai-auth]`                     |
+| `formsflow.configmap`         | forms-flow-ai ConfigMap name                                                | `forms-flow-ai`                            |
+| `formsflow.secret`            | forms-flow-ai Secret name                                                   | `forms-flow-ai`                            |
+| `camundaBaseUrlKey`           | forms-flow-ai key for `CAMUNDA_BASE_URL` (`BPM_API_URL` or `BPM_API_SERVICE_URL`) | `BPM_API_URL`                        |
+| `configuration.fastapiEnv`    | `FASTAPI_ENV`                                                               | `production`                               |
+| `configuration.workers`       | `FORMSFLOW_PROCESS_GATEWAY_WORKERS` (uvicorn workers)                       | `1`                                        |
+| `configuration.forwardedAllowIps` | `FORWARDED_ALLOW_IPS`                                                   | `*`                                        |
+| `configuration.logLevel`      | `LOG_LEVEL`                                                                 | `INFO`                                     |
+| `configuration.engineConfigFile` | `ENGINE_CONFIG_FILE`                                                     | `/app/config/gateway_config.yaml`          |
+| `configuration.adapters`      | `GATEWAY_ADAPTERS`                                                          | `camunda`                                  |
+| `configuration.camundaUrlPrefix` | `CAMUNDA_URL_PREFIX`                                                     | `/engine-rest-ext/v1`                      |
+| `proxyPath`                   | Path nginx serves the gateway under (stripped before passing on)            | `/gatewayapi`                              |
+| `maxSizePayload`              | Largest request body nginx accepts                                          | `50m`                                      |
+| `ingress.enabled`             | Create the Ingress                                                          | `true`                                     |
+| `ingress.hostname`            | The web app's host                                                          | `forms-flow-web.local`                     |
+| `ingress.path`                | Ingress path                                                                | `/gatewayapi`                              |
+| `ingress.servicePort`         | Service port the Ingress sends to (nginx)                                   | `8080`                                     |
+| `extraEnvVars`                | Extra env variables, e.g. `JWT_OIDC_TIMEOUT_S`, `LOG_FORMAT`                | `[]`                                       |
+| `resources`                   | Gateway container requests and limits                                       | see values.yaml                            |
+| `livenessProbe`, `readinessProbe` | Probes on `GET /health`                                                 | enabled                                    |
+| `autoscaling.enabled`         | Create a HorizontalPodAutoscaler                                            | `false`                                    |
+| `pdb.create`                  | Create a PodDisruptionBudget                                                | `true`                                     |
+
+The other parameters (scheduling, security contexts, extra volumes,
+sidecars, service) are the same as in chart forms-flow-api.
